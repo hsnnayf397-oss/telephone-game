@@ -21,8 +21,9 @@ const makeCode = () => {
 // اللاعب i في الجولة r يشتغل على سلسلة اللاعب (i - r)
 const chainIdx = (room, i) => (i - room.round + room.players.length) % room.players.length;
 
+const cleanBio = t => [...String(t || '').replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, 80).join('');
 const lobbyPayload = room => ({ code: room.code, hostId: room.hostId, cfg: room.cfg,
-  players: room.players.map(p => ({ id: p.id, name: p.name, av: p.av, connected: p.connected })) });
+  players: room.players.map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', connected: p.connected })) });
 function sendLobby(room) { io.to(room.code).emit('lobby', lobbyPayload(room)); }
 const chainsPayload = room => room.chains.map((entries, k) => ({ owner: room.players[k].name, entries }));
 
@@ -58,9 +59,9 @@ const sanitizeTok = t => String(t || '').replace(/[^\w-]/g, '').slice(0, 40) || 
 const everyone = room => [...room.players, ...(room.spec || [])];
 const findTok = (room, tok) => everyone(room).find(p => p.token === tok);
 const findId = (room, id) => everyone(room).find(p => p.id === id);
-function addPlayer(socket, room, name, token, spec, av) {
+function addPlayer(socket, room, name, token, spec, av, bio) {
   const used = new Set(everyone(room).map(p => p.av));
-  const p = { id: socket.id, name, token, connected: true, av: (AV.includes(av) && !used.has(av)) ? av : (AV.find(a => !used.has(a)) || AV[0]) };
+  const p = { id: socket.id, name, token, bio: cleanBio(bio), connected: true, av: (AV.includes(av) && !used.has(av)) ? av : (AV.find(a => !used.has(a)) || AV[0]) };
   if (spec) { p.spec = true; (room.spec = room.spec || []).push(p); } else room.players.push(p);
   socket.join(room.code); socket.data.code = room.code;
   if (room.phase === 'lobby') sendLobby(room);
@@ -87,7 +88,7 @@ function lev1(a, b) {
   if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
   return a.length > b.length ? a.slice(i + 1) === b.slice(i) : b.slice(i + 1) === a.slice(i);
 }
-const board = (room, all) => { const g = room.g; return room.players.filter(p => all || p.connected).map(p => ({ id: p.id, name: p.name, av: p.av, pts: g.scores[p.id] || 0, ok: g.guessed.has(p.id) || p.id === g.drawer, off: !p.connected })).sort((a, b) => b.pts - a.pts); };
+const board = (room, all) => { const g = room.g; return room.players.filter(p => all || p.connected).map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', pts: g.scores[p.id] || 0, ok: g.guessed.has(p.id) || p.id === g.drawer, off: !p.connected })).sort((a, b) => b.pts - a.pts); };
 const clearG = g => { clearTimeout(g.timer); g.timers.forEach(clearTimeout); g.timers = []; };
 
 function startGuess(room, target) {
@@ -248,30 +249,37 @@ io.on('connection', socket => {
                    round: 0, chains: [], submitted: new Set(), timer: null,
                    cfg: { mode: 'chain', target: 1000, speed: 'normal', pub: false } };
     rooms.set(room.code, room);
-    addPlayer(socket, room, clean(a.name), sanitizeTok(a.pid), false, a.av);
+    addPlayer(socket, room, clean(a.name), sanitizeTok(a.pid), false, a.av, a.bio);
     cb({ ok: true, code: room.code });
   });
 
   socket.on('join', (arg, cb) => {
     if (typeof cb !== 'function') return;
-    const { name, code, pid, av } = arg || {};
+    const { name, code, pid, av, bio } = arg || {};
     const room = rooms.get(String(code || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g, ''));
     if (!room) return cb({ ok: false, error: 'الغرفة غير موجودة' });
     const tok = sanitizeTok(pid), nm0 = clean(name), nkey = x => String(x).trim().toLowerCase();
     // نفس اللاعب يرجع لمكانه: بنفس الهوية، أو بنفس الاسم لو مكانه القديم منقطع (نقاطه تنحفظ)
     const known = findTok(room, tok) || everyone(room).find(p => !p.connected && nkey(p.name) === nkey(nm0));
-    if (known) { known.token = tok; return rejoin(socket, room, known, cb); }
+    if (known) { known.token = tok; if (typeof bio === 'string') known.bio = cleanBio(bio); return rejoin(socket, room, known, cb); }
     if (everyone(room).filter(p => p.connected).length >= 12) return cb({ ok: false, error: 'الغرفة ممتلئة' });
     let nm = nm0, i = 2;
     while (everyone(room).some(p => nkey(p.name) === nkey(nm))) nm = `${nm0} ${i++}`;
     if (room.phase === 'play' || room.phase === 'reveal') {      // تلفون مكسور شغّال: يتفرّج لين تخلص
-      const p = addPlayer(socket, room, nm, tok, true, av); syncState(room, socket, p);
+      const p = addPlayer(socket, room, nm, tok, true, av, bio); syncState(room, socket, p);
     } else {
-      const p = addPlayer(socket, room, nm, tok, false, av);
+      const p = addPlayer(socket, room, nm, tok, false, av, bio);
       if (room.phase === 'guess') { room.g.scores[socket.id] = 0; io.to(room.code).emit('gboard', board(room)); }
       if (room.phase !== 'lobby') syncState(room, socket, p);
     }
     cb({ ok: true, code: room.code });
+  });
+
+  socket.on('bio', t => {
+    const room = rooms.get(socket.data.code), p = room && findId(room, socket.id);
+    if (!p) return;
+    p.bio = cleanBio(t);
+    if (room.phase === 'lobby') sendLobby(room);
   });
 
   socket.on('cfg', c => {

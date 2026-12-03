@@ -119,6 +119,7 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
 .pubitem{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:right}
 .ov.sc{justify-content:flex-start;overflow-y:auto}
 .sbox{width:min(420px,92vw);display:flex;flex-direction:column;gap:12px;text-align:right}
+.pc,#gboard li,.chip{cursor:pointer}
 </style>
 </head>
 <body>
@@ -242,9 +243,17 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
 <div class="ov sc" id="profov" hidden>
   <h2>👤 ملفي</h2>
   <div class="box sbox"><p class="mut">اختر صورتك:</p><div class="agrid" id="agrid"></div></div>
+  <div class="box sbox"><p class="mut">وصفك (اختياري): يشوفه اللاعبين لما يضغطون على بروفايلك</p>
+    <input id="bioIn" maxlength="80" placeholder="مثال: هلا والله 👋" autocomplete="off"><small class="mut" id="bioCnt">0/80</small></div>
   <div class="tiles" style="width:min(420px,92vw)" id="tiles"></div>
   <button class="small" id="profReset">🗑️ مسح إحصائياتي</button>
   <button class="go" id="profClose">تمام</button>
+</div>
+<div class="ov" id="pinfo" hidden style="z-index:60">
+  <div class="pav" id="pinAv" style="width:110px;height:110px;font-size:62px"></div>
+  <h2 id="pinName"></h2>
+  <div class="box" style="max-width:min(420px,90vw)"><p id="pinBio" style="font-size:20px;line-height:1.7;word-break:break-word"></p></div>
+  <button class="go" id="pinClose">تمام</button>
 </div>
 <div class="ov sc" id="pubov" hidden>
   <h2>🌍 الغرف العامة</h2>
@@ -281,20 +290,32 @@ const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) 
 // ---------- الملف الشخصي والإعدادات (محفوظة على الجوال) ----------
 const loadJ = (k, d) => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') }; } catch { return { ...d }; } };
 const saveJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-let prof = loadJ('prof', { name: '', av: '', games: 0, wins: 0, guesses: 0, best: 0 });
+let prof = loadJ('prof', { name: '', av: '', bio: '', games: 0, wins: 0, guesses: 0, best: 0 });
 let sett = loadJ('sett', { sfx: true, vol: 100, music: false, vib: true });
 if (!AV.includes(prof.av)) { prof.av = AV[Math.random() * AV.length | 0]; saveJ('prof', prof); }
 let counted = false;
 const bump = (k, n = 1) => { prof[k] = (prof[k] || 0) + n; saveJ('prof', prof); renderProf(); };
 function renderProf() {
-  $('#avBtn').textContent = prof.av;
+  $('#avBtn').textContent = prof.av; $('#bioCnt').textContent = `${[...(prof.bio || '')].length}/80`;
   $('#statLine').textContent = `🎮 ${prof.games} • 🏆 ${prof.wins} • ✅ ${prof.guesses}`;
   $('#tiles').replaceChildren(...[['🎮', 'ألعاب لعبتها', prof.games], ['🏆', 'مرات فوزك', prof.wins], ['✅', 'تخمينات صح', prof.guesses], ['⭐', 'أعلى نقاط', prof.best]].map(([i, t, v]) => {
     const b = el('div', 'box'); b.append(el('b', '', `${i} ${v}`), el('div', 'mut', t)); return b;
   }));
   $('#agrid').replaceChildren(...AV.map(a => { const b = el('button', a === prof.av ? 'on' : '', a); b.onclick = () => { prof.av = a; saveJ('prof', prof); renderProf(); }; return b; }));
 }
-$('#name').value = prof.name;
+$('#name').value = prof.name; $('#bioIn').value = prof.bio || '';
+let bioT = null;
+$('#bioIn').addEventListener('input', () => {
+  prof.bio = [...$('#bioIn').value].slice(0, 80).join(''); saveJ('prof', prof); renderProf();
+  clearTimeout(bioT); bioT = setTimeout(() => { if (socket.connected) socket.emit('bio', prof.bio); }, 600);
+});
+function showProf(p) {
+  const b = (p.bio || '').trim();
+  $('#pinAv').textContent = p.av || avMap[p.name] || '🎨'; $('#pinName').textContent = p.name;
+  $('#pinBio').textContent = b || 'ما كتب وصف بعد'; $('#pinBio').classList.toggle('mut', !b);
+  $('#pinfo').hidden = false;
+}
+$('#pinClose').onclick = () => { $('#pinfo').hidden = true; };
 $('#name').addEventListener('input', () => { prof.name = $('#name').value.trim(); saveJ('prof', prof); });
 $('#avBtn').onclick = () => { $('#profov').hidden = false; };
 $('#profClose').onclick = () => { $('#profov').hidden = true; };
@@ -354,7 +375,7 @@ const enter = (ev, payload) => {
   if (!name) { $('#homeErr').textContent = 'اكتب اسمك أول'; $('#name').focus(); return; }
   prof.name = name; saveJ('prof', prof);
   try { sessionStorage.name = name; } catch {}
-  socket.emit(ev, { ...payload, name, pid, av: prof.av }, r => { if (!r.ok) $('#homeErr').textContent = r.error; else setRoom(r.code); });
+  socket.emit(ev, { ...payload, name, pid, av: prof.av, bio: prof.bio }, r => { if (!r.ok) $('#homeErr').textContent = r.error; else setRoom(r.code); });
 };
 $('#create').onclick = () => enter('create', { name: $('#name').value });
 $('#join').onclick = () => enter('join', { name: $('#name').value, code: $('#code').value });
@@ -370,11 +391,12 @@ socket.on('lobby', d => {
     avMap[p.name] = p.av;
     const host = p.id === d.hostId, me = p.id === socket.id;
     const c = el('div', 'pc' + (host ? ' host' : '') + (me ? ' me' : '') + (p.connected === false ? ' off' : ''));
+    c.onclick = () => showProf(p);
     if (host) c.append(el('span', 'crown', '👑'));
     c.append(el('div', 'pav', p.av), el('div', 'pn', p.name), el('div', 'tag', p.connected === false ? 'منقطع…' : host ? (me ? 'أنت القائد' : 'قائد الغرفة') : me ? 'أنت' : 'لاعب'));
     if (socket.id === d.hostId && !me) {
       const k = el('button', 'kick', '✖'); k.setAttribute('aria-label', 'اطرد ' + p.name);
-      k.onclick = () => { if (confirm(`تبي تطرد ${p.name}؟`)) socket.emit('kick', p.id); };
+      k.onclick = ev => { ev.stopPropagation(); if (confirm(`تبي تطرد ${p.name}؟`)) socket.emit('kick', p.id); };
       c.append(k);
     }
     return c;
@@ -646,7 +668,7 @@ function gTools() {
   b.append(r, w);
 }
 const gBoard = list => $('#gboard').replaceChildren(...list.map(p => {
-  const li = el('li', (p.ok ? 'ok' : '') + (p.off ? ' off' : '')); li.append(el('span', '', (p.av || avMap[p.name] || '🎨') + ' ' + p.name), el('b', '', p.pts)); return li;
+  const li = el('li', (p.ok ? 'ok' : '') + (p.off ? ' off' : '')); li.append(el('span', '', (p.av || avMap[p.name] || '🎨') + ' ' + p.name), el('b', '', p.pts)); li.onclick = () => showProf(p); return li;
 }));
 const gHint = h => { if (!gDrawer) $('#gHint').textContent = h.join(' '); };
 function startG(sec, total = sec) {
@@ -765,7 +787,7 @@ socket.on('swait', d => {
 const tryRejoin = () => {
   const code = getRoom(); if (!code || location.hash === '#admin') return;
   let nm = 'لاعب'; try { nm = sessionStorage.name || nm; } catch {}
-  socket.emit('join', { name: nm, code, pid, av: prof.av }, r => {
+  socket.emit('join', { name: nm, code, pid, av: prof.av, bio: prof.bio }, r => {
     if (!r.ok) { setRoom(null); show('home'); $('#homeErr').textContent = r.error === 'الغرفة غير موجودة' ? 'الغرفة انتهت، سوّ غرفة جديدة أو ادخل برمز ثاني' : r.error; }
   });
 };
@@ -831,7 +853,7 @@ socket.on('gover', list => {
     if (me) { if (list[0] && me.pts === list[0].pts && me.pts > 0) bump('wins'); if (me.pts > prof.best) { prof.best = me.pts; saveJ('prof', prof); renderProf(); } }
   }
   clearInterval(gTick); const medals = ['🥇', '🥈', '🥉'], nodes = [el('h1', '', 'النتيجة النهائية 🏆')];
-  list.forEach((p, i) => nodes.push(el('div', 'chip', `${medals[i] || ''} ${p.av || avMap[p.name] || ''} ${p.name} — ${p.pts}${p.off ? ' (طلع)' : ''}`)));
+  list.forEach((p, i) => { const c = el('div', 'chip', `${medals[i] || ''} ${p.av || avMap[p.name] || ''} ${p.name} — ${p.pts}${p.off ? ' (طلع)' : ''}`); c.onclick = () => showProf(p); nodes.push(c); });
   if (amHost()) { const again = el('button', 'go', 'العب مرة ثانية'); again.onclick = () => socket.emit('restart'); nodes.push(again); }
   else nodes.push(el('p', 'mut', 'ننتظر المضيف…'));
   ov(...nodes); confetti();
