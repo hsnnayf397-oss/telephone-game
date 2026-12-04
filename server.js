@@ -108,16 +108,15 @@ function nextTurn(room) {
   io.to(d.id).emit('gchoose', g.choices);
   g.timer = setTimeout(() => startDraw(room, g.choices[0]), 15000);
 }
+const isLong = w => [...w].filter(c => c !== ' ').length >= 8 || w.includes(' ');
+const hintOf = g => [...g.word].map((c, i) => c === ' ' ? ' ' : g.rev && g.rev.has(i) ? c : '_');
 function startDraw(room, word) {
   const g = room.g; clearG(g);
   g.word = word; g.strokes = []; g.stage = 'draw'; g.seconds = Math.round(80 * (room.speed || 1)); g.t0 = Date.now(); g.rev = new Set();
-  const hint = () => [...word].map((c, i) => c === ' ' ? ' ' : g.rev.has(i) ? c : '_');
-  io.to(room.code).emit('gdraw', { hint: hint(), seconds: g.seconds });
+  g.hintsUsed = 0; g.hintsMax = isLong(word) ? 2 : 1;   // التلميح يعطيه الرسام بنفسه، ما فيه تلميح تلقائي
+  io.to(room.code).emit('gdraw', { hint: hintOf(g), seconds: g.seconds });
   io.to(g.drawer).emit('gword', word);
-  [.5, .75].forEach(f => g.timers.push(setTimeout(() => {
-    const free = [...word].map((c, i) => i).filter(i => word[i] !== ' ' && !g.rev.has(i));
-    if (free.length > 2) { g.rev.add(free[Math.random() * free.length | 0]); io.to(room.code).emit('ghint', hint()); }
-  }, g.seconds * 1000 * f)));
+  io.to(g.drawer).emit('ghinfo', { used: 0, max: g.hintsMax });
   g.timer = setTimeout(() => endTurn(room), g.seconds * 1000);
 }
 function endTurn(room) {
@@ -180,7 +179,7 @@ function syncState(room, socket, p) {
     const d = room.players.find(x => x.id === g.drawer), me = socket.id === g.drawer;
     socket.emit('gsync', {
       drawerId: g.drawer, drawer: d ? d.name : '', turn: g.turn, target: g.target, board: board(room), stage: g.stage,
-      hint: g.word ? [...g.word].map((c, i) => c === ' ' ? ' ' : g.rev && g.rev.has(i) ? c : '_') : [],
+      hint: g.word ? hintOf(g) : [], hintsUsed: g.hintsUsed || 0, hintsMax: g.hintsMax || 0,
       left: g.stage === 'draw' ? Math.max(1, Math.round((g.t0 + g.seconds * 1000 - Date.now()) / 1000)) : 0,
       total: g.seconds || 0, word: me ? g.word : null, choices: me && g.stage === 'choose' ? g.choices : null,
       strokes: g.strokes || [],
@@ -355,6 +354,23 @@ io.on('connection', socket => {
     const room = rooms.get(socket.data.code);
     const p = room && room.players.find(x => x.id === socket.id);
     if (p && ['😂', '🔥', '👏', '😱', '💀'].includes(e)) io.to(room.code).emit('react', { e, from: p.name });
+  });
+
+  socket.on('hint', () => {
+    const room = rooms.get(socket.data.code);
+    if (!room || room.phase !== 'guess') return;
+    const g = room.g;
+    if (g.stage !== 'draw' || socket.id !== g.drawer || g.hintsUsed >= g.hintsMax) return;
+    const chars = [...g.word];
+    let idx = g.hintsUsed === 0 ? chars.findIndex(c => c !== ' ') : -1;       // التلميح الأول: أول حرف
+    if (idx < 0) {                                                             // الثاني (للكلمة الطويلة): حرف عشوائي
+      const free = chars.map((c, i) => i).filter(i => chars[i] !== ' ' && !g.rev.has(i));
+      if (!free.length) return;
+      idx = free[Math.random() * free.length | 0];
+    }
+    g.rev.add(idx); g.hintsUsed++;
+    io.to(room.code).emit('ghint', hintOf(g));
+    socket.emit('ghinfo', { used: g.hintsUsed, max: g.hintsMax });
   });
 
   socket.on('gpick', w => {

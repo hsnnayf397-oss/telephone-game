@@ -203,6 +203,7 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
   <div class="bar"><span id="gInfo" class="mut"></span><span class="tm" id="gTimer"></span></div>
   <div class="tb" id="gtb"><i></i></div>
   <div class="hint" id="gHint"></div>
+  <button class="small" id="hintBtn" hidden style="align-self:center">💡 ألمّح للاعبين</button>
   <canvas id="gcv" class="paper" width="640" height="480" style="aspect-ratio:4/3;touch-action:none"></canvas>
   <div class="tools" id="gtools" hidden></div>
   <div class="gwrap"><ol id="gboard"></ol><div id="gchat" class="chat"></div></div>
@@ -680,6 +681,7 @@ function startG(sec, total = sec) {
   t(); gTick = setInterval(t, 1000);
 }
 socket.on('gturn', d => {
+  $('#hintBtn').hidden = true;
   show('guess'); clearInterval(gTick); gDrawer = d.drawerId === socket.id; gClear();
   $('#gInfo').textContent = `الدور ${d.turn} • الهدف ${d.target} نقطة`; $('#gHint').textContent = ''; $('#gTimer').textContent = ''; $('#gtools').hidden = true; $('#gtools').replaceChildren();
   $('#gin').disabled = gDrawer; $('#gin').placeholder = gDrawer ? 'أنت الرسام' : 'اكتب تخمينك…';
@@ -696,7 +698,17 @@ const showChoose = ws => {
   ov(...nodes);
 };
 socket.on('gchoose', showChoose);
-socket.on('gdraw', d => { clearInterval(gCd); ov(); gHint(d.hint); startG(d.seconds); if (gDrawer) { gTools(); $('#gtools').hidden = false; } });
+let hInfo = { used: 0, max: 1 };
+const renderHint = () => {
+  const b = $('#hintBtn'), left = hInfo.max - hInfo.used; b.disabled = left <= 0;
+  b.textContent = left > 0 ? `💡 ألمّح للاعبين (${left} متبقي)` : '💡 خلصت تلميحاتك';
+};
+$('#hintBtn').onclick = () => socket.emit('hint');
+socket.on('ghinfo', i => { hInfo = i; renderHint(); });
+socket.on('gdraw', d => {
+  clearInterval(gCd); ov(); gHint(d.hint); startG(d.seconds);
+  if (gDrawer) { gTools(); $('#gtools').hidden = false; hInfo = { used: 0, max: 1 }; renderHint(); $('#hintBtn').hidden = false; }
+});
 socket.on('gword', w => { $('#gHint').textContent = w; });
 socket.on('ghint', gHint);
 socket.on('gchat', m => {
@@ -709,7 +721,7 @@ const TIPS = [
   'ابدأ بالأشكال الكبيرة والواضحة، التفاصيل الصغيرة تضيع على اللي يخمّن.',
   'أسرع تخمين ياخذ نقاط أكثر، وأول واحد يجاوب ياخذ مكافأة زيادة. لا تتردد!',
   'الرسام ياخذ نقاط على كل واحد يخمّن رسمته، فارسم بوضوح عشان الكل يلقطها.',
-  'تابع الحروف اللي تظهر فوق الرسمة، كل شوي ينكشف حرف جديد يقرّبك من الكلمة.',
+  'الرسام يقدر يعطي تلميح بزر 💡: أول حرف من الكلمة، والكلمات الطويلة فيها تلميح ثاني.',
   'كتبت كلمة قريبة؟ بيطلع لك "قريب جدًا 🔥"، عدّل عليها وجرّب مرة ثانية.',
   'إذا جاك ثلاث كلمات صعبة، اختر اللي تعرف ترسمها بأسهل شكل.',
   'استخدم 🪣 التعبئة لتلوين مساحة كبيرة بضغطة وحدة بدل ما تتعب إيدك.',
@@ -773,6 +785,7 @@ socket.on('gsync', d => {
   $('#gin').disabled = gDrawer; $('#gin').placeholder = gDrawer ? 'أنت الرسام' : 'اكتب تخمينك…'; $('#gchat').replaceChildren();
   gBoard(d.board); (d.strokes || []).forEach(gApply);
   $('#gHint').textContent = gDrawer && d.word ? d.word : (d.hint || []).join(' ');
+  $('#hintBtn').hidden = !(gDrawer && d.stage === 'draw'); if (!$('#hintBtn').hidden) { hInfo = { used: d.hintsUsed || 0, max: d.hintsMax || 1 }; renderHint(); }
   if (d.stage === 'draw') { ov(); startG(d.left, d.total); if (gDrawer) { gTools(); $('#gtools').hidden = false; } }
   else if (d.stage === 'choose') { if (gDrawer && d.choices) showChoose(d.choices); else ov(el('h2', '', `${d.drawer} يختار كلمة…`), el('p', 'mut', 'استعد تخمّن!')); }
   else ov(el('h2', '', 'الدور الجاي بعد شوي…'));
@@ -845,7 +858,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', () => {
 });
 $('#gin').addEventListener('focus', () => { setVh(); gscr.classList.add('kb'); setTimeout(() => { setVh(); scrollTo(0, 0); }, 300); });
 $('#gin').addEventListener('blur', () => gscr.classList.remove('kb'));
-socket.on('gend', d => { clearInterval(gTick); gDrawer = false; $('#gtools').hidden = true; $('#gtools').replaceChildren(); gBoard(d.board); ov(el('p', 'mut', 'الكلمة كانت'), el('h1', '', d.word)); });
+socket.on('gend', d => { $('#hintBtn').hidden = true; clearInterval(gTick); gDrawer = false; $('#gtools').hidden = true; $('#gtools').replaceChildren(); gBoard(d.board); ov(el('p', 'mut', 'الكلمة كانت'), el('h1', '', d.word)); });
 socket.on('gover', list => {
   if (!counted) {
     counted = true; bump('games');
