@@ -483,6 +483,7 @@ io.on('connection', socket => {
     if (!targets.length) return cb({ ok: false, error: 'اللاعب مو موجود' });
     const g = room.g;
     targets.forEach(p => { g.scores[p.id] = (g.scores[p.id] || 0) + n; });
+    io.to(room.code).emit('gboard', board(room));      // الجدول يتحدث عند الكل بشكل عادي، بدون أي رسالة أو صوت
     if (Object.values(g.scores).some(v => v >= g.target)) {      // وصل الهدف: نوقف اللعبة ويفوز الأعلى
       if (g.stage === 'draw') endTurn(room);
       else if (g.stage === 'choose') { clearG(g); endGuess(room); }
