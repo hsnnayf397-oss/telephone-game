@@ -138,7 +138,9 @@ const ipOf = sk => String(sk.handshake.headers['x-forwarded-for'] || sk.handshak
 const snapshot = () => ({
   online: io.engine.clientsCount,
   rooms: [...rooms.values()].map(r => ({ code: r.code, phase: r.phase, hostId: r.hostId,
-    players: r.players.map(p => ({ id: p.id, name: p.name, av: p.av, connected: p.connected })) })),
+    target: r.phase === 'guess' && r.g ? r.g.target : null,
+    players: r.players.map(p => ({ id: p.id, name: p.name, av: p.av, connected: p.connected,
+      pts: r.phase === 'guess' && r.g ? (r.g.scores[p.id] || 0) : undefined })) })),
 });
 const GRACE = 30000;   // مهلة الرجوع بعد الانقطاع (ثواني × 1000)
 
@@ -470,6 +472,24 @@ io.on('connection', socket => {
     clearTimeout(room.timer); if (room.g) clearG(room.g);
     room.players = room.players.filter(p => p.connected); room.phase = 'lobby'; sendLobby(room);
   });
+  // إعطاء نقاط سري: ما يطلع أي حدث للاعبين، والرد يرجع للمطوّر اللي ضغط بس
+  socket.on('admin:points', (arg, cb) => {
+    if (!socket.data.admin || typeof cb !== 'function') return;
+    const { code, id, amount } = arg || {}, n = Math.floor(Number(amount));
+    if (!Number.isFinite(n) || n <= 0 || n > 1e6) return cb({ ok: false, error: 'رقم غير صالح' });
+    const room = rooms.get(String(code));
+    if (!room || room.phase !== 'guess' || !room.g) return cb({ ok: false, error: 'ما فيه لعبة ارسم وخمّن شغالة في هالغرفة' });
+    const targets = id ? room.players.filter(p => p.id === id) : room.players.filter(p => p.connected);
+    if (!targets.length) return cb({ ok: false, error: 'اللاعب مو موجود' });
+    const g = room.g;
+    targets.forEach(p => { g.scores[p.id] = (g.scores[p.id] || 0) + n; });
+    if (Object.values(g.scores).some(v => v >= g.target)) {      // وصل الهدف: نوقف اللعبة ويفوز الأعلى
+      if (g.stage === 'draw') endTurn(room);
+      else if (g.stage === 'choose') { clearG(g); endGuess(room); }
+    }
+    cb({ ok: true, names: targets.map(p => p.name), amount: n });
+  });
+
   socket.on('admin:broadcast', ({ text, code } = {}) => {
     if (!socket.data.admin || typeof text !== 'string' || !text.trim()) return;
     (code ? io.to(String(code)) : io).emit('announce', text.trim().slice(0, 140));

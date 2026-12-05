@@ -120,6 +120,14 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
 .ov.sc{justify-content:flex-start;overflow-y:auto}
 .sbox{width:min(420px,92vw);display:flex;flex-direction:column;gap:12px;text-align:right}
 .pc,#gboard li,.chip{cursor:pointer}
+.toast{top:54px}
+.announce{position:fixed;top:54px;left:50%;transform:translateX(-50%);width:min(440px,92vw);z-index:70;background:linear-gradient(135deg,#ff4d94,#8b5cf6);color:#fff;border:3px solid #000;border-radius:16px;box-shadow:5px 5px 0 #000;padding:12px 14px;text-align:right;animation:pop .45s cubic-bezier(.3,1.6,.5,1)}
+.announce .ah{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.announce .ax{padding:0 9px;box-shadow:none;background:#00000044;color:#fff}
+.announce .at{font-size:18px;line-height:1.6;word-break:break-word}
+.tgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;width:min(420px,92vw)}
+.tgrid button{padding:8px 4px;line-height:1.3}
+.tgrid small{display:block;color:var(--yel);font-size:18px;font-family:'Lalezar',sans-serif}
 </style>
 </head>
 <body>
@@ -255,6 +263,14 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
   <h2 id="pinName"></h2>
   <div class="box" style="max-width:min(420px,90vw)"><p id="pinBio" style="font-size:20px;line-height:1.7;word-break:break-word"></p></div>
   <button class="go" id="pinClose">تمام</button>
+</div>
+<div class="ov sc" id="admPts" hidden style="z-index:80">
+  <h2>⭐ إعطاء نقاط (سري)</h2>
+  <p class="mut" id="admPtsTo"></p>
+  <div class="tgrid" id="admPtsGrid"></div>
+  <div class="row" style="width:min(420px,92vw)"><input id="admPtsNum" type="number" inputmode="numeric" min="1" placeholder="أو اكتب رقم ثاني…"><button id="admPtsGo" class="small go">أعطِ</button></div>
+  <p id="admPtsMsg" class="mut" style="min-height:1.5em"></p>
+  <button class="go" id="admPtsClose">تمام</button>
 </div>
 <div class="ov sc" id="pubov" hidden>
   <h2>🌍 الغرف العامة</h2>
@@ -418,7 +434,13 @@ socket.on('host', ({ id, name }) => {
   toast(id === socket.id ? 'أنت الحين قائد الغرفة 👑' : `👑 ${name} صار قائد الغرفة`);
 });
 function toast(msg, ms = 3800) { const t = el('div', 'toast', msg); document.body.append(t); setTimeout(() => t.remove(), ms); }
-socket.on('announce', t => toast('📢 ' + t, 9000));
+function announce(text) {
+  const a = el('div', 'announce'), head = el('div', 'ah'), x = el('button', 'ax', '✕');
+  head.append(el('b', '', '📢 رسالة من المطوّر'), x); a.append(head, el('div', 'at', String(text)));
+  const close = () => a.remove(); x.onclick = close; a.onclick = close;
+  document.body.append(a); setTimeout(close, 12000); beep(784, .12, 'sine');
+}
+socket.on('announce', announce);
 $('#leave').onclick = () => {
   if (!confirm('تبي تطلع من الغرفة؟')) return;
   socket.emit('leave'); setRoom(null); hostId = null; $('#homeErr').textContent = ''; show('home');
@@ -754,21 +776,41 @@ $('#admGo').onclick = () => socket.emit('admin:login', $('#admCode').value, r =>
 });
 $('#admCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#admGo').click(); });
 $('#admSend').onclick = () => { const t = $('#admMsg').value.trim(); if (t) { socket.emit('admin:broadcast', { text: t }); $('#admMsg').value = ''; } };
+const TIERS = [['أقل بزيادة', 10], ['قليل نسبيًا', 25], ['قليل', 50], ['متوسط', 100], ['كثير', 250], ['أكثر شوي', 500], ['أكثر مرة', 1000], ['خرافي', 2500]];
+let ptsTo = null;
+function givePts(amount) {
+  if (!ptsTo) return;
+  socket.emit('admin:points', { code: ptsTo.code, id: ptsTo.id, amount }, r => {
+    $('#admPtsMsg').textContent = r.ok ? `✅ تم: +${r.amount} لـ ${r.names.join('، ')}` : `⚠️ ${r.error}`;
+  });
+}
+function openPts(t) {
+  ptsTo = t; $('#admPtsTo').textContent = `المستلم: ${t.name}`; $('#admPtsMsg').textContent = ''; $('#admPtsNum').value = '';
+  $('#admPtsGrid').replaceChildren(...TIERS.map(([l, n]) => { const b = el('button', '', l); b.append(el('small', '', n)); b.onclick = () => givePts(n); return b; }));
+  $('#admPts').hidden = false;
+}
+$('#admPtsGo').onclick = () => { const n = Math.floor(+$('#admPtsNum').value); if (n > 0) { givePts(n); $('#admPtsNum').value = ''; } else $('#admPtsMsg').textContent = '⚠️ اكتب رقم أكبر من صفر'; };
+$('#admPtsClose').onclick = () => { $('#admPts').hidden = true; ptsTo = null; };
 socket.on('admin:snapshot', s => {
   $('#admOnline').textContent = s.online; $('#admRooms').textContent = s.rooms.length;
   $('#admList').replaceChildren(...s.rooms.map(r => {
     const box = el('div', 'box');
-    box.append(el('h2', '', `غرفة ${r.code}`), el('p', 'mut', PH[r.phase] || r.phase));
+    box.append(el('h2', '', `غرفة ${r.code}`), el('p', 'mut', (PH[r.phase] || r.phase) + (r.target ? ` • الهدف ${r.target}` : '')));
+    const inGame = r.phase === 'guess';
     r.players.forEach(p => {
       const row = el('div', 'bar'); row.style.margin = '8px 0';
-      row.append(el('span', '', `${p.av} ${p.name}${p.id === r.hostId ? ' 👑' : ''}${p.connected ? '' : ' (منقطع)'}`));
+      row.append(el('span', '', `${p.av} ${p.name}${p.id === r.hostId ? ' 👑' : ''}${p.connected ? '' : ' (منقطع)'}${inGame && p.pts !== undefined ? ' • ' + p.pts + ' نقطة' : ''}`));
+      const btns = el('div', ''); btns.style.cssText = 'display:flex;gap:6px';
+      if (inGame) { const g = el('button', 'small', '⭐'); g.setAttribute('aria-label', 'أعطه نقاط'); g.onclick = () => openPts({ code: r.code, id: p.id, name: p.name }); btns.append(g); }
       const k = el('button', 'small kick2', 'اطرده'); k.onclick = () => { if (confirm(`تطرد ${p.name}؟`)) socket.emit('admin:kick', p.id); };
-      row.append(k); box.append(row);
+      btns.append(k); row.append(btns); box.append(row);
     });
     const acts = el('div', 'row');
     const msg = el('button', 'small', '📢 رسالة للغرفة'); msg.onclick = () => { const t = prompt('الرسالة:'); if (t) socket.emit('admin:broadcast', { text: t, code: r.code }); };
     const rs = el('button', 'small', '↩️ رجّعهم للوبي'); rs.onclick = () => { if (confirm('تنهي اللعبة وترجّعهم للوبي؟')) socket.emit('admin:reset', r.code); };
     const cl = el('button', 'small', '🗑️ أغلق الغرفة'); cl.onclick = () => { if (confirm('تقفل الغرفة وتطلّع كل اللاعبين؟')) socket.emit('admin:close', r.code); };
+    acts.style.flexWrap = 'wrap';
+    if (inGame) { const pa = el('button', 'small', '⭐ نقاط للغرفة كلها'); pa.onclick = () => openPts({ code: r.code, id: null, name: 'كل اللاعبين في الغرفة' }); acts.append(pa); }
     acts.append(msg, rs, cl); box.append(acts); return box;
   }));
 });
