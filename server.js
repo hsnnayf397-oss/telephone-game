@@ -92,7 +92,7 @@ const board = (room, all) => { const g = room.g; return room.players.filter(p =>
 const clearG = g => { clearTimeout(g.timer); g.timers.forEach(clearTimeout); g.timers = []; };
 
 function startGuess(room, target) {
-  room.g = { turn: 0, target, scores: {}, guessed: new Set(), timers: [], used: new Set(), strokes: [] };
+  room.g = { turn: 0, target, scores: {}, guessed: new Set(), timers: [], used: new Set(), strokes: [], history: [] };
   room.players.forEach(p => room.g.scores[p.id] = 0);
   room.phase = 'guess'; room.g.stage = 'loading'; room.g.loadEnd = Date.now() + 15000;
   io.to(room.code).emit('gload', { ms: 15000, target });
@@ -113,6 +113,8 @@ const hintOf = g => [...g.word].map((c, i) => c === ' ' ? ' ' : g.rev && g.rev.h
 function startDraw(room, word) {
   const g = room.g; clearG(g);
   g.word = word; g.strokes = []; g.stage = 'draw'; g.seconds = Math.round(80 * (room.speed || 1)); g.t0 = Date.now(); g.rev = new Set();
+  const dn = room.players.find(p => p.id === g.drawer);          // سجل الكلمات (يشوفه المطوّر بس)
+  (g.history = g.history || []).push({ name: dn ? dn.name : '', word }); if (g.history.length > 30) g.history.shift();
   g.hintsUsed = 0; g.hintsMax = isLong(word) ? 2 : 1;   // التلميح يعطيه الرسام بنفسه، ما فيه تلميح تلقائي
   io.to(room.code).emit('gdraw', { hint: hintOf(g), seconds: g.seconds });
   io.to(g.drawer).emit('gword', word);
@@ -139,6 +141,9 @@ const snapshot = () => ({
   online: io.engine.clientsCount,
   rooms: [...rooms.values()].map(r => ({ code: r.code, phase: r.phase, hostId: r.hostId,
     target: r.phase === 'guess' && r.g ? r.g.target : null,
+    turn: r.phase === 'guess' && r.g && r.g.drawer ? { drawerId: r.g.drawer, drawer: (r.players.find(p => p.id === r.g.drawer) || {}).name || '',
+      stage: r.g.stage, word: r.g.word || null, choices: r.g.stage === 'choose' ? r.g.choices : null } : null,
+    history: r.phase === 'guess' && r.g ? r.g.history : undefined,
     players: r.players.map(p => ({ id: p.id, name: p.name, av: p.av, connected: p.connected,
       pts: r.phase === 'guess' && r.g ? (r.g.scores[p.id] || 0) : undefined })) })),
 });

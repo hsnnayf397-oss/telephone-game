@@ -128,6 +128,8 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
 .tgrid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;width:min(420px,92vw)}
 .tgrid button{padding:8px 4px;line-height:1.3}
 .tgrid small{display:block;color:var(--yel);font-size:18px;font-family:'Lalezar',sans-serif}
+.secret{background:#171437;border:3px solid var(--yel);border-radius:12px;padding:8px 10px;margin:8px 0;display:flex;flex-direction:column;gap:4px}
+.secret .ans{font-family:'Lalezar',sans-serif;font-size:24px;color:var(--yel)}
 </style>
 </head>
 <body>
@@ -797,9 +799,18 @@ socket.on('admin:snapshot', s => {
     const box = el('div', 'box');
     box.append(el('h2', '', `غرفة ${r.code}`), el('p', 'mut', (PH[r.phase] || r.phase) + (r.target ? ` • الهدف ${r.target}` : '')));
     const inGame = r.phase === 'guess';
+    if (inGame) {                                   // الكلمة السرية: تطلع للمطوّر بس
+      const t = r.turn, info = el('div', 'secret');
+      info.append(el('div', '', !t ? '⏳ تجهيز اللعبة…' : t.stage === 'draw' ? `✏️ يرسم الحين: ${t.drawer}` : t.stage === 'choose' ? `⏳ ${t.drawer} يختار كلمة` : `✔️ انتهى دور ${t.drawer}`));
+      if (t && t.word && t.stage !== 'choose') info.append(el('div', 'ans', `🔑 الكلمة: ${t.word}`));
+      if (t && t.choices) info.append(el('div', 'ans', `🎲 خياراته: ${t.choices.join(' • ')}`));
+      const past = (r.history || []).slice(0, t && t.stage !== 'choose' ? -1 : undefined).slice(-4);
+      if (past.length) info.append(el('small', 'mut', 'قبلها: ' + past.map(x => `${x.name}: ${x.word}`).join(' • ')));
+      box.append(info);
+    }
     r.players.forEach(p => {
       const row = el('div', 'bar'); row.style.margin = '8px 0';
-      row.append(el('span', '', `${p.av} ${p.name}${p.id === r.hostId ? ' 👑' : ''}${p.connected ? '' : ' (منقطع)'}${inGame && p.pts !== undefined ? ' • ' + p.pts + ' نقطة' : ''}`));
+      row.append(el('span', '', `${p.av} ${p.name}${p.id === r.hostId ? ' 👑' : ''}${inGame && r.turn && r.turn.drawerId === p.id ? ' ✏️' : ''}${p.connected ? '' : ' (منقطع)'}${inGame && p.pts !== undefined ? ' • ' + p.pts + ' نقطة' : ''}`));
       const btns = el('div', ''); btns.style.cssText = 'display:flex;gap:6px';
       if (inGame) { const g = el('button', 'small', '⭐'); g.setAttribute('aria-label', 'أعطه نقاط'); g.onclick = () => openPts({ code: r.code, id: p.id, name: p.name }); btns.append(g); }
       const k = el('button', 'small kick2', 'اطرده'); k.onclick = () => { if (confirm(`تطرد ${p.name}؟`)) socket.emit('admin:kick', p.id); };
