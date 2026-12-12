@@ -264,7 +264,18 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
   <div class="pav" id="pinAv" style="width:110px;height:110px;font-size:62px"></div>
   <h2 id="pinName"></h2>
   <div class="box" style="max-width:min(420px,90vw)"><p id="pinBio" style="font-size:20px;line-height:1.7;word-break:break-word"></p></div>
+  <div class="tiles" id="pinTiles" style="width:min(420px,90vw)"></div>
   <button class="go" id="pinClose">تمام</button>
+</div>
+<div class="ov sc" id="admStat" hidden style="z-index:80">
+  <h2>📊 إنجازات اللاعب</h2>
+  <p class="mut" id="admStatTo"></p>
+  <div class="tgrid" id="admStatNow"></div>
+  <div class="row" id="admSign" style="width:min(420px,92vw)"><button data-s="1" class="on">➕ زيادة</button><button data-s="-1">➖ نقص</button></div>
+  <div class="tgrid" id="admStatGrid"></div>
+  <div class="row" style="width:min(420px,92vw)"><input id="admStatNum" type="number" inputmode="numeric" min="1" placeholder="أو اكتب رقم…"><button id="admStatGo" class="small go">نفّذ</button></div>
+  <p id="admStatMsg" class="mut" style="min-height:1.5em"></p>
+  <button class="go" id="admStatClose">تمام</button>
 </div>
 <div class="ov sc" id="admPts" hidden style="z-index:80">
   <h2>⭐ إعطاء نقاط (سري)</h2>
@@ -313,7 +324,10 @@ let prof = loadJ('prof', { name: '', av: '', bio: '', games: 0, wins: 0, guesses
 let sett = loadJ('sett', { sfx: true, vol: 100, music: false, vib: true });
 if (!AV.includes(prof.av)) { prof.av = AV[Math.random() * AV.length | 0]; saveJ('prof', prof); }
 let counted = false;
-const bump = (k, n = 1) => { prof[k] = (prof[k] || 0) + n; saveJ('prof', prof); renderProf(); };
+const statsOf = () => ({ games: prof.games, wins: prof.wins, guesses: prof.guesses, best: prof.best });
+let stT = null;
+const reportStats = () => { clearTimeout(stT); stT = setTimeout(() => { if (socket.connected && getRoom()) socket.emit('stats', statsOf()); }, 500); };
+const bump = (k, n = 1) => { prof[k] = (prof[k] || 0) + n; saveJ('prof', prof); renderProf(); reportStats(); };
 function renderProf() {
   $('#avBtn').textContent = prof.av; $('#bioCnt').textContent = `${[...(prof.bio || '')].length}/80`;
   $('#statLine').textContent = `🎮 ${prof.games} • 🏆 ${prof.wins} • ✅ ${prof.guesses}`;
@@ -332,13 +346,17 @@ function showProf(p) {
   const b = (p.bio || '').trim();
   $('#pinAv').textContent = p.av || avMap[p.name] || '🎨'; $('#pinName').textContent = p.name;
   $('#pinBio').textContent = b || 'ما كتب وصف بعد'; $('#pinBio').classList.toggle('mut', !b);
+  const st = p.id === socket.id ? prof : (p.stats || {});
+  $('#pinTiles').replaceChildren(...[['🎮', 'ألعاب', st.games], ['🏆', 'فوز', st.wins], ['✅', 'تخمينات صح', st.guesses], ['⭐', 'أعلى نقاط', st.best]].map(([i, t, v]) => {
+    const bx = el('div', 'box'); bx.append(el('b', '', `${i} ${v || 0}`), el('div', 'mut', t)); return bx;
+  }));
   $('#pinfo').hidden = false;
 }
 $('#pinClose').onclick = () => { $('#pinfo').hidden = true; };
 $('#name').addEventListener('input', () => { prof.name = $('#name').value.trim(); saveJ('prof', prof); });
 $('#avBtn').onclick = () => { $('#profov').hidden = false; };
 $('#profClose').onclick = () => { $('#profov').hidden = true; };
-$('#profReset').onclick = () => { if (confirm('تمسح إحصائياتك؟')) { Object.assign(prof, { games: 0, wins: 0, guesses: 0, best: 0 }); saveJ('prof', prof); renderProf(); } };
+$('#profReset').onclick = () => { if (confirm('تمسح إحصائياتك؟')) { Object.assign(prof, { games: 0, wins: 0, guesses: 0, best: 0 }); saveJ('prof', prof); renderProf(); reportStats(); } };
 const renderSett = () => {
   const t = (b, on) => { b.textContent = on ? 'مفعّل' : 'مطفي'; b.classList.toggle('on', on); };
   t($('#sSfx'), sett.sfx); t($('#sMus'), sett.music); t($('#sVib'), sett.vib); $('#sVol').value = sett.vol;
@@ -394,7 +412,7 @@ const enter = (ev, payload) => {
   if (!name) { $('#homeErr').textContent = 'اكتب اسمك أول'; $('#name').focus(); return; }
   prof.name = name; saveJ('prof', prof);
   try { sessionStorage.name = name; } catch {}
-  socket.emit(ev, { ...payload, name, pid, av: prof.av, bio: prof.bio }, r => { if (!r.ok) $('#homeErr').textContent = r.error; else setRoom(r.code); });
+  socket.emit(ev, { ...payload, name, pid, av: prof.av, bio: prof.bio, stats: statsOf() }, r => { if (!r.ok) $('#homeErr').textContent = r.error; else setRoom(r.code); });
 };
 $('#create').onclick = () => enter('create', { name: $('#name').value });
 $('#join').onclick = () => enter('join', { name: $('#name').value, code: $('#code').value });
@@ -793,7 +811,32 @@ function openPts(t) {
 }
 $('#admPtsGo').onclick = () => { const n = Math.floor(+$('#admPtsNum').value); if (n > 0) { givePts(n); $('#admPtsNum').value = ''; } else $('#admPtsMsg').textContent = '⚠️ اكتب رقم أكبر من صفر'; };
 $('#admPtsClose').onclick = () => { $('#admPts').hidden = true; ptsTo = null; };
+const SK = [['guesses', '✅ تخمينات صح'], ['games', '🎮 ألعاب'], ['wins', '🏆 فوز'], ['best', '⭐ أعلى نقاط']];
+let statTo = null, statKind = 'guesses', statSign = 1, lastSnap = null;
+const statP = () => { const r = statTo && lastSnap && lastSnap.rooms.find(x => x.code === statTo.code); return r && r.players.find(p => p.id === statTo.id); };
+function renderStat() {
+  const st = (statP() || {}).stats || {};
+  $('#admStatNow').replaceChildren(...SK.map(([k, l]) => { const b = el('button', k === statKind ? 'on' : '', l); b.append(el('small', '', st[k] ?? 0)); b.onclick = () => { statKind = k; renderStat(); }; return b; }));
+  document.querySelectorAll('#admSign button').forEach(x => x.classList.toggle('on', +x.dataset.s === statSign));
+}
+function doStat(n) {
+  if (!statTo) return;
+  socket.emit('admin:stat', { code: statTo.code, id: statTo.id, stat: statKind, delta: statSign * n }, r => {
+    if (!r.ok) { $('#admStatMsg').textContent = `⚠️ ${r.error}`; return; }
+    $('#admStatMsg').textContent = `✅ تم: ${SK.find(x => x[0] === r.stat)[1]} ${r.applied >= 0 ? '+' : ''}${r.applied} لـ ${r.name} (صارت ${r.now})`;
+    const p = statP(); if (p) { p.stats = { ...(p.stats || {}), [r.stat]: r.now }; renderStat(); }
+  });
+}
+function openStat(t) {
+  statTo = t; $('#admStatTo').textContent = `اللاعب: ${t.name}`; $('#admStatMsg').textContent = ''; $('#admStatNum').value = '';
+  $('#admStatGrid').replaceChildren(...[1, 5, 10, 25, 50, 100, 500, 1000].map(n => { const b = el('button', '', String(n)); b.onclick = () => doStat(n); return b; }));
+  renderStat(); $('#admStat').hidden = false;
+}
+document.querySelectorAll('#admSign button').forEach(b => b.onclick = () => { statSign = +b.dataset.s; renderStat(); });
+$('#admStatGo').onclick = () => { const n = Math.floor(+$('#admStatNum').value); if (n > 0) { doStat(n); $('#admStatNum').value = ''; } else $('#admStatMsg').textContent = '⚠️ اكتب رقم أكبر من صفر'; };
+$('#admStatClose').onclick = () => { $('#admStat').hidden = true; statTo = null; };
 socket.on('admin:snapshot', s => {
+  lastSnap = s; if (!$('#admStat').hidden) renderStat();
   $('#admOnline').textContent = s.online; $('#admRooms').textContent = s.rooms.length;
   $('#admList').replaceChildren(...s.rooms.map(r => {
     const box = el('div', 'box');
@@ -813,6 +856,7 @@ socket.on('admin:snapshot', s => {
       row.append(el('span', '', `${p.av} ${p.name}${p.id === r.hostId ? ' 👑' : ''}${inGame && r.turn && r.turn.drawerId === p.id ? ' ✏️' : ''}${p.connected ? '' : ' (منقطع)'}${inGame && p.pts !== undefined ? ' • ' + p.pts + ' نقطة' : ''}`));
       const btns = el('div', ''); btns.style.cssText = 'display:flex;gap:6px';
       if (inGame) { const g = el('button', 'small', '⭐'); g.setAttribute('aria-label', 'أعطه نقاط'); g.onclick = () => openPts({ code: r.code, id: p.id, name: p.name }); btns.append(g); }
+      const sb = el('button', 'small', '📊'); sb.setAttribute('aria-label', 'إنجازاته'); sb.onclick = () => openStat({ code: r.code, id: p.id, name: p.name }); btns.append(sb);
       const k = el('button', 'small kick2', 'اطرده'); k.onclick = () => { if (confirm(`تطرد ${p.name}؟`)) socket.emit('admin:kick', p.id); };
       btns.append(k); row.append(btns); box.append(row);
     });
@@ -826,6 +870,7 @@ socket.on('admin:snapshot', s => {
   }));
 });
 socket.on('gboard', gBoard);
+socket.on('statadj', a => { prof[a.stat] = Math.max(0, (prof[a.stat] || 0) + a.delta); saveJ('prof', prof); renderProf(); reportStats(); });
 $('#exitFab').onclick = () => {
   if (!confirm('تبي تطلع من اللعبة؟ لو رجعت لنفس الغرفة نقاطك تنحفظ.')) return;
   socket.emit('leave'); setRoom(null); hostId = null; clearInterval(gTick); clearInterval(gCd); clearInterval(loadT);
@@ -853,7 +898,7 @@ socket.on('swait', d => {
 const tryRejoin = () => {
   const code = getRoom(); if (!code || location.hash === '#admin') return;
   let nm = 'لاعب'; try { nm = sessionStorage.name || nm; } catch {}
-  socket.emit('join', { name: nm, code, pid, av: prof.av, bio: prof.bio }, r => {
+  socket.emit('join', { name: nm, code, pid, av: prof.av, bio: prof.bio, stats: statsOf() }, r => {
     if (!r.ok) { setRoom(null); show('home'); $('#homeErr').textContent = r.error === 'الغرفة غير موجودة' ? 'الغرفة انتهت، سوّ غرفة جديدة أو ادخل برمز ثاني' : r.error; }
   });
 };
@@ -916,7 +961,7 @@ socket.on('gover', list => {
   if (!counted) {
     counted = true; bump('games');
     const me = list.find(x => x.id === socket.id);
-    if (me) { if (list[0] && me.pts === list[0].pts && me.pts > 0) bump('wins'); if (me.pts > prof.best) { prof.best = me.pts; saveJ('prof', prof); renderProf(); } }
+    if (me) { if (list[0] && me.pts === list[0].pts && me.pts > 0) bump('wins'); if (me.pts > prof.best) { prof.best = me.pts; saveJ('prof', prof); renderProf(); reportStats(); } }
   }
   clearInterval(gTick); const medals = ['🥇', '🥈', '🥉'], nodes = [el('h1', '', 'النتيجة النهائية 🏆')];
   list.forEach((p, i) => { const c = el('div', 'chip', `${medals[i] || ''} ${p.av || avMap[p.name] || ''} ${p.name} — ${p.pts}${p.off ? ' (طلع)' : ''}`); c.onclick = () => showProf(p); nodes.push(c); });

@@ -22,8 +22,10 @@ const makeCode = () => {
 const chainIdx = (room, i) => (i - room.round + room.players.length) % room.players.length;
 
 const cleanBio = t => [...String(t || '').replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, 80).join('');
+const STAT_KEYS = ['games', 'wins', 'guesses', 'best'];
+const cleanStats = o => Object.fromEntries(STAT_KEYS.map(k => [k, Math.max(0, Math.min(1e9, Math.floor(Number(o && o[k]) || 0)))]));
 const lobbyPayload = room => ({ code: room.code, hostId: room.hostId, cfg: room.cfg,
-  players: room.players.map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', connected: p.connected })) });
+  players: room.players.map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', stats: p.stats, connected: p.connected })) });
 function sendLobby(room) { io.to(room.code).emit('lobby', lobbyPayload(room)); }
 const chainsPayload = room => room.chains.map((entries, k) => ({ owner: room.players[k].name, entries }));
 
@@ -59,9 +61,9 @@ const sanitizeTok = t => String(t || '').replace(/[^\w-]/g, '').slice(0, 40) || 
 const everyone = room => [...room.players, ...(room.spec || [])];
 const findTok = (room, tok) => everyone(room).find(p => p.token === tok);
 const findId = (room, id) => everyone(room).find(p => p.id === id);
-function addPlayer(socket, room, name, token, spec, av, bio) {
+function addPlayer(socket, room, name, token, spec, av, bio, stats) {
   const used = new Set(everyone(room).map(p => p.av));
-  const p = { id: socket.id, name, token, bio: cleanBio(bio), connected: true, av: (AV.includes(av) && !used.has(av)) ? av : (AV.find(a => !used.has(a)) || AV[0]) };
+  const p = { id: socket.id, name, token, bio: cleanBio(bio), stats: cleanStats(stats), connected: true, av: (AV.includes(av) && !used.has(av)) ? av : (AV.find(a => !used.has(a)) || AV[0]) };
   if (spec) { p.spec = true; (room.spec = room.spec || []).push(p); } else room.players.push(p);
   socket.join(room.code); socket.data.code = room.code;
   if (room.phase === 'lobby') sendLobby(room);
@@ -88,7 +90,7 @@ function lev1(a, b) {
   if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
   return a.length > b.length ? a.slice(i + 1) === b.slice(i) : b.slice(i + 1) === a.slice(i);
 }
-const board = (room, all) => { const g = room.g; return room.players.filter(p => all || p.connected).map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', pts: g.scores[p.id] || 0, ok: g.guessed.has(p.id) || p.id === g.drawer, off: !p.connected })).sort((a, b) => b.pts - a.pts); };
+const board = (room, all) => { const g = room.g; return room.players.filter(p => all || p.connected).map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', stats: p.stats, pts: g.scores[p.id] || 0, ok: g.guessed.has(p.id) || p.id === g.drawer, off: !p.connected })).sort((a, b) => b.pts - a.pts); };
 const clearG = g => { clearTimeout(g.timer); g.timers.forEach(clearTimeout); g.timers = []; };
 
 function startGuess(room, target) {
@@ -144,7 +146,7 @@ const snapshot = () => ({
     turn: r.phase === 'guess' && r.g && r.g.drawer ? { drawerId: r.g.drawer, drawer: (r.players.find(p => p.id === r.g.drawer) || {}).name || '',
       stage: r.g.stage, word: r.g.word || null, choices: r.g.stage === 'choose' ? r.g.choices : null } : null,
     history: r.phase === 'guess' && r.g ? r.g.history : undefined,
-    players: r.players.map(p => ({ id: p.id, name: p.name, av: p.av, connected: p.connected,
+    players: r.players.map(p => ({ id: p.id, name: p.name, av: p.av, connected: p.connected, stats: p.stats,
       pts: r.phase === 'guess' && r.g ? (r.g.scores[p.id] || 0) : undefined })) })),
 });
 const GRACE = 30000;   // مهلة الرجوع بعد الانقطاع (ثواني × 1000)
@@ -202,6 +204,11 @@ function rejoin(socket, room, p, cb) {
     reid(room, p, socket.id);
   }
   p.connected = true;
+  if (p.pend && p.pend.length) {                       // تعديلات المطوّر اللي جت وهو منقطع
+    p.stats = p.stats || cleanStats();
+    p.pend.forEach(a => { p.stats[a.stat] = Math.max(0, p.stats[a.stat] + a.delta); socket.emit('statadj', a); });
+    p.pend = [];
+  }
   socket.join(room.code); socket.data.code = room.code;
   cb({ ok: true, code: room.code });
   if (room.phase === 'lobby') sendLobby(room); else syncState(room, socket, p);
@@ -255,30 +262,37 @@ io.on('connection', socket => {
                    round: 0, chains: [], submitted: new Set(), timer: null,
                    cfg: { mode: 'chain', target: 1000, speed: 'normal', pub: false } };
     rooms.set(room.code, room);
-    addPlayer(socket, room, clean(a.name), sanitizeTok(a.pid), false, a.av, a.bio);
+    addPlayer(socket, room, clean(a.name), sanitizeTok(a.pid), false, a.av, a.bio, a.stats);
     cb({ ok: true, code: room.code });
   });
 
   socket.on('join', (arg, cb) => {
     if (typeof cb !== 'function') return;
-    const { name, code, pid, av, bio } = arg || {};
+    const { name, code, pid, av, bio, stats } = arg || {};
     const room = rooms.get(String(code || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g, ''));
     if (!room) return cb({ ok: false, error: 'الغرفة غير موجودة' });
     const tok = sanitizeTok(pid), nm0 = clean(name), nkey = x => String(x).trim().toLowerCase();
     // نفس اللاعب يرجع لمكانه: بنفس الهوية، أو بنفس الاسم لو مكانه القديم منقطع (نقاطه تنحفظ)
     const known = findTok(room, tok) || everyone(room).find(p => !p.connected && nkey(p.name) === nkey(nm0));
-    if (known) { known.token = tok; if (typeof bio === 'string') known.bio = cleanBio(bio); return rejoin(socket, room, known, cb); }
+    if (known) { known.token = tok; if (typeof bio === 'string') known.bio = cleanBio(bio); if (stats) known.stats = cleanStats(stats); return rejoin(socket, room, known, cb); }
     if (everyone(room).filter(p => p.connected).length >= 12) return cb({ ok: false, error: 'الغرفة ممتلئة' });
     let nm = nm0, i = 2;
     while (everyone(room).some(p => nkey(p.name) === nkey(nm))) nm = `${nm0} ${i++}`;
     if (room.phase === 'play' || room.phase === 'reveal') {      // تلفون مكسور شغّال: يتفرّج لين تخلص
-      const p = addPlayer(socket, room, nm, tok, true, av, bio); syncState(room, socket, p);
+      const p = addPlayer(socket, room, nm, tok, true, av, bio, stats); syncState(room, socket, p);
     } else {
-      const p = addPlayer(socket, room, nm, tok, false, av, bio);
+      const p = addPlayer(socket, room, nm, tok, false, av, bio, stats);
       if (room.phase === 'guess') { room.g.scores[socket.id] = 0; io.to(room.code).emit('gboard', board(room)); }
       if (room.phase !== 'lobby') syncState(room, socket, p);
     }
     cb({ ok: true, code: room.code });
+  });
+
+  socket.on('stats', t => {
+    const room = rooms.get(socket.data.code), p = room && findId(room, socket.id);
+    if (!p) return;
+    p.stats = cleanStats(t);
+    if (room.phase === 'lobby') sendLobby(room);
   });
 
   socket.on('bio', t => {
@@ -494,6 +508,21 @@ io.on('connection', socket => {
       else if (g.stage === 'choose') { clearG(g); endGuess(room); }
     }
     cb({ ok: true, names: targets.map(p => p.name), amount: n });
+  });
+
+  // تزويد/تنقيص إنجازات اللاعب (تخمينات صح، ألعاب، فوز، أعلى نقاط): يتحدث عنده وعند اللي يشوفون بروفايله
+  socket.on('admin:stat', (arg, cb) => {
+    if (!socket.data.admin || typeof cb !== 'function') return;
+    const { code, id, stat, delta } = arg || {}, d = Math.trunc(Number(delta));
+    if (!STAT_KEYS.includes(stat) || !Number.isFinite(d) || d === 0 || Math.abs(d) > 1e6) return cb({ ok: false, error: 'قيمة غير صالحة' });
+    const room = rooms.get(String(code)), p = room && findId(room, id);
+    if (!p) return cb({ ok: false, error: 'اللاعب مو موجود' });
+    p.stats = p.stats || cleanStats();
+    const before = p.stats[stat]; p.stats[stat] = Math.max(0, Math.min(1e9, before + d));
+    const applied = p.stats[stat] - before;
+    if (applied) { if (p.connected) io.to(p.id).emit('statadj', { stat, delta: applied }); else (p.pend = p.pend || []).push({ stat, delta: applied }); }
+    if (room.phase === 'lobby') sendLobby(room); else if (room.phase === 'guess' && room.g) io.to(room.code).emit('gboard', board(room));
+    cb({ ok: true, name: p.name, stat, now: p.stats[stat], applied });
   });
 
   socket.on('admin:broadcast', ({ text, code } = {}) => {
