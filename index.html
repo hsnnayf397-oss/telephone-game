@@ -130,6 +130,17 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
 .tgrid small{display:block;color:var(--yel);font-size:18px;font-family:'Lalezar',sans-serif}
 .secret{background:#171437;border:3px solid var(--yel);border-radius:12px;padding:8px 10px;margin:8px 0;display:flex;flex-direction:column;gap:4px}
 .secret .ans{font-family:'Lalezar',sans-serif;font-size:24px;color:var(--yel)}
+input[type=checkbox]{width:auto;accent-color:var(--pink)}
+.tag.gold{background:linear-gradient(90deg,#ffd23f,#ffb703)!important;color:#000!important;font-weight:600}
+.crownbadge{font-family:'Lalezar',sans-serif;font-size:32px;background:linear-gradient(90deg,#ffd23f,#fff3b0,#ffb703,#ffd23f);background-size:200% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 3s linear infinite;text-shadow:none}
+@keyframes shine{to{background-position:200% center}}
+@keyframes glow{50%{box-shadow:0 0 0 7px #ffd23f66,0 0 70px #ffd23fcc}}
+#pinFx{display:none;z-index:-1}
+#pinfo.owner{background:radial-gradient(circle at 50% 18%,#8a5a00 0,transparent 52%),radial-gradient(circle at 12% 88%,#7a1d7a 0,transparent 48%),radial-gradient(circle at 88% 82%,#0b5a80 0,transparent 48%),#0b0820}
+#pinfo.owner #pinFx{display:block}
+#pinfo.owner .pav{border-color:#ffd23f;background:#2a1d00;box-shadow:0 0 0 4px #ffd23f55,0 0 46px #ffd23f99;animation:glow 2.4s ease-in-out infinite}
+#pinfo.owner h2{color:#fff3b0;text-shadow:0 0 18px #ffd23f}
+#pinfo.owner .box{border-color:#ffd23f;box-shadow:5px 5px 0 #b8860b;background:#1d1430}
 </style>
 </head>
 <body>
@@ -224,6 +235,7 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
   <div class="bar"><h2>🛠️ لوحة المطوّر</h2><button class="small" id="admExit">خروج</button></div>
   <div id="admLogin">
     <input id="admCode" type="password" placeholder="الرمز السري" autocomplete="off">
+    <label class="mut" style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="admRemember" checked> تذكّرني على هذا الجهاز</label>
     <button class="go" id="admGo" style="margin-top:10px;width:100%">دخول</button>
     <p class="err" id="admErr"></p>
   </div>
@@ -231,6 +243,7 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
     <div class="row"><div class="box"><b id="admOnline">0</b><br><small class="mut">متصلين الحين</small></div><div class="box"><b id="admRooms">0</b><br><small class="mut">غرف شغالة</small></div></div>
     <div class="box"><p class="mut" style="margin-bottom:8px">📢 رسالة لكل اللاعبين</p><div class="row"><input id="admMsg" maxlength="140" placeholder="اكتب الرسالة…"><button id="admSend" class="small">أرسل</button></div></div>
     <div id="admList" style="display:flex;flex-direction:column;gap:10px"></div>
+    <button class="small" id="admForget">🔓 انسَ الرمز من هذا الجهاز</button>
   </div>
 </section>
 <div class="load" id="loadov" hidden>
@@ -253,6 +266,7 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
 </div>
 <div class="ov sc" id="profov" hidden>
   <h2>👤 ملفي</h2>
+  <div class="crownbadge" id="ownBadge" hidden>👑 راعي اللعبة 👑</div>
   <div class="box sbox"><p class="mut">اختر صورتك:</p><div class="agrid" id="agrid"></div></div>
   <div class="box sbox"><p class="mut">وصفك (اختياري): يشوفه اللاعبين لما يضغطون على بروفايلك</p>
     <input id="bioIn" maxlength="80" placeholder="مثال: هلا والله 👋" autocomplete="off"><small class="mut" id="bioCnt">0/80</small></div>
@@ -261,8 +275,10 @@ input[type=color]{width:40px;height:36px;padding:0;border-radius:10px;cursor:poi
   <button class="go" id="profClose">تمام</button>
 </div>
 <div class="ov" id="pinfo" hidden style="z-index:60">
+  <div class="bgfx" id="pinFx" aria-hidden="true"><span>✨</span><span>👑</span><span>💎</span><span>✨</span><span>⭐</span><span>👑</span><span>✨</span><span>💎</span></div>
   <div class="pav" id="pinAv" style="width:110px;height:110px;font-size:62px"></div>
   <h2 id="pinName"></h2>
+  <div class="crownbadge" id="pinRole" hidden>👑 راعي اللعبة 👑</div>
   <div class="box" style="max-width:min(420px,90vw)"><p id="pinBio" style="font-size:20px;line-height:1.7;word-break:break-word"></p></div>
   <div class="tiles" id="pinTiles" style="width:min(420px,90vw)"></div>
   <button class="go" id="pinClose">تمام</button>
@@ -323,13 +339,13 @@ const saveJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } ca
 let prof = loadJ('prof', { name: '', av: '', bio: '', games: 0, wins: 0, guesses: 0, best: 0 });
 let sett = loadJ('sett', { sfx: true, vol: 100, music: false, vib: true });
 if (!AV.includes(prof.av)) { prof.av = AV[Math.random() * AV.length | 0]; saveJ('prof', prof); }
-let counted = false;
+let counted = false, adminOK = false;
 const statsOf = () => ({ games: prof.games, wins: prof.wins, guesses: prof.guesses, best: prof.best });
 let stT = null;
 const reportStats = () => { clearTimeout(stT); stT = setTimeout(() => { if (socket.connected && getRoom()) socket.emit('stats', statsOf()); }, 500); };
 const bump = (k, n = 1) => { prof[k] = (prof[k] || 0) + n; saveJ('prof', prof); renderProf(); reportStats(); };
 function renderProf() {
-  $('#avBtn').textContent = prof.av; $('#bioCnt').textContent = `${[...(prof.bio || '')].length}/80`;
+  $('#ownBadge').hidden = !adminOK; $('#avBtn').textContent = prof.av; $('#bioCnt').textContent = `${[...(prof.bio || '')].length}/80`;
   $('#statLine').textContent = `🎮 ${prof.games} • 🏆 ${prof.wins} • ✅ ${prof.guesses}`;
   $('#tiles').replaceChildren(...[['🎮', 'ألعاب لعبتها', prof.games], ['🏆', 'مرات فوزك', prof.wins], ['✅', 'تخمينات صح', prof.guesses], ['⭐', 'أعلى نقاط', prof.best]].map(([i, t, v]) => {
     const b = el('div', 'box'); b.append(el('b', '', `${i} ${v}`), el('div', 'mut', t)); return b;
@@ -345,6 +361,7 @@ $('#bioIn').addEventListener('input', () => {
 function showProf(p) {
   const b = (p.bio || '').trim();
   $('#pinAv').textContent = p.av || avMap[p.name] || '🎨'; $('#pinName').textContent = p.name;
+  $('#pinfo').classList.toggle('owner', !!p.owner); $('#pinRole').hidden = !p.owner;
   $('#pinBio').textContent = b || 'ما كتب وصف بعد'; $('#pinBio').classList.toggle('mut', !b);
   const st = p.id === socket.id ? prof : (p.stats || {});
   $('#pinTiles').replaceChildren(...[['🎮', 'ألعاب', st.games], ['🏆', 'فوز', st.wins], ['✅', 'تخمينات صح', st.guesses], ['⭐', 'أعلى نقاط', st.best]].map(([i, t, v]) => {
@@ -430,7 +447,7 @@ socket.on('lobby', d => {
     const c = el('div', 'pc' + (host ? ' host' : '') + (me ? ' me' : '') + (p.connected === false ? ' off' : ''));
     c.onclick = () => showProf(p);
     if (host) c.append(el('span', 'crown', '👑'));
-    c.append(el('div', 'pav', p.av), el('div', 'pn', p.name), el('div', 'tag', p.connected === false ? 'منقطع…' : host ? (me ? 'أنت القائد' : 'قائد الغرفة') : me ? 'أنت' : 'لاعب'));
+    c.append(el('div', 'pav', p.av), el('div', 'pn', p.name), el('div', 'tag' + (p.owner ? ' gold' : ''), p.owner && p.connected !== false ? 'راعي اللعبة 👑' : p.connected === false ? 'منقطع…' : host ? (me ? 'أنت القائد' : 'قائد الغرفة') : me ? 'أنت' : 'لاعب'));
     if (socket.id === d.hostId && !me) {
       const k = el('button', 'kick', '✖'); k.setAttribute('aria-label', 'اطرد ' + p.name);
       k.onclick = ev => { ev.stopPropagation(); if (confirm(`تبي تطرد ${p.name}؟`)) socket.emit('kick', p.id); };
@@ -711,7 +728,7 @@ function gTools() {
   b.append(r, w);
 }
 const gBoard = list => $('#gboard').replaceChildren(...list.map(p => {
-  const li = el('li', (p.ok ? 'ok' : '') + (p.off ? ' off' : '')); li.append(el('span', '', (p.av || avMap[p.name] || '🎨') + ' ' + p.name), el('b', '', p.pts)); li.onclick = () => showProf(p); return li;
+  const li = el('li', (p.ok ? 'ok' : '') + (p.off ? ' off' : '')); li.append(el('span', '', (p.av || avMap[p.name] || '🎨') + ' ' + p.name + (p.owner ? ' ✨' : '')), el('b', '', p.pts)); li.onclick = () => showProf(p); return li;
 }));
 const gHint = h => { if (!gDrawer) $('#gHint').textContent = h.join(' '); };
 function startG(sec, total = sec) {
@@ -787,13 +804,31 @@ socket.on('gload', ({ ms, target: tg }) => {
 });
 // ---------- لوحة المطوّر (تفتح من الرابط /#admin) ----------
 const PH = { lobby: 'في اللوبي', play: 'تلفون مكسور (يلعبون)', reveal: 'تلفون مكسور (كشف)', guess: 'ارسم وخمّن (يلعبون)', gover: 'ارسم وخمّن (النتيجة)' };
-const openAdmin = () => { if (location.hash === '#admin') show('admin'); };
+const showPanel = () => { $('#admLogin').hidden = true; $('#admPanel').hidden = false; };
+function autoAdmin() {                       // لو الرمز محفوظ على الجهاز: دخول تلقائي بدون كتابة
+  let c = ''; try { c = localStorage.admcode || ''; } catch {}
+  if (!c) return;
+  socket.emit('admin:login', { code: c, pid }, r => {
+    if (r.ok) { adminOK = true; renderProf(); if (!$('#admin').hidden) showPanel(); }
+    else if (r.error === 'الرمز غلط') { try { localStorage.removeItem('admcode'); } catch {} }
+  });
+}
+const openAdmin = () => { if (location.hash === '#admin') { show('admin'); if (adminOK) showPanel(); } };
 openAdmin(); addEventListener('hashchange', openAdmin);
 $('#admExit').onclick = () => { history.replaceState(null, '', location.pathname); location.reload(); };
-$('#admGo').onclick = () => socket.emit('admin:login', $('#admCode').value, r => {
-  if (!r.ok) { $('#admErr').textContent = r.error; return; }
-  $('#admCode').value = ''; $('#admLogin').hidden = true; $('#admPanel').hidden = false;
-});
+$('#admGo').onclick = () => {
+  const code = $('#admCode').value;
+  socket.emit('admin:login', { code, pid }, r => {
+    if (!r.ok) { $('#admErr').textContent = r.error; return; }
+    if ($('#admRemember').checked) { try { localStorage.admcode = code; } catch {} }
+    adminOK = true; renderProf(); $('#admCode').value = ''; showPanel();
+  });
+};
+$('#admForget').onclick = () => {
+  try { localStorage.removeItem('admcode'); } catch {}
+  socket.emit('admin:logout', { pid }); adminOK = false; renderProf();
+  $('#admPanel').hidden = true; $('#admLogin').hidden = false; $('#admErr').textContent = 'تم نسيان الرمز من هذا الجهاز';
+};
 $('#admCode').addEventListener('keydown', e => { if (e.key === 'Enter') $('#admGo').click(); });
 $('#admSend').onclick = () => { const t = $('#admMsg').value.trim(); if (t) { socket.emit('admin:broadcast', { text: t }); $('#admMsg').value = ''; } };
 const TIERS = [['أقل بزيادة', 10], ['قليل نسبيًا', 25], ['قليل', 50], ['متوسط', 100], ['كثير', 250], ['أكثر شوي', 500], ['أكثر مرة', 1000], ['خرافي', 2500]];
@@ -902,7 +937,7 @@ const tryRejoin = () => {
     if (!r.ok) { setRoom(null); show('home'); $('#homeErr').textContent = r.error === 'الغرفة غير موجودة' ? 'الغرفة انتهت، سوّ غرفة جديدة أو ادخل برمز ثاني' : r.error; }
   });
 };
-socket.on('connect', () => { $('#net').hidden = true; tryRejoin(); });
+socket.on('connect', () => { $('#net').hidden = true; tryRejoin(); autoAdmin(); });
 socket.on('disconnect', () => { $('#net').hidden = false; });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !socket.connected) socket.connect(); });
 setInterval(() => {

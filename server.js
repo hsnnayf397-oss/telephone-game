@@ -25,7 +25,7 @@ const cleanBio = t => [...String(t || '').replace(/[\u0000-\u001F\u007F\u200B-\u
 const STAT_KEYS = ['games', 'wins', 'guesses', 'best'];
 const cleanStats = o => Object.fromEntries(STAT_KEYS.map(k => [k, Math.max(0, Math.min(1e9, Math.floor(Number(o && o[k]) || 0)))]));
 const lobbyPayload = room => ({ code: room.code, hostId: room.hostId, cfg: room.cfg,
-  players: room.players.map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', stats: p.stats, connected: p.connected })) });
+  players: room.players.map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', stats: p.stats, owner: !!p.owner, connected: p.connected })) });
 function sendLobby(room) { io.to(room.code).emit('lobby', lobbyPayload(room)); }
 const chainsPayload = room => room.chains.map((entries, k) => ({ owner: room.players[k].name, entries }));
 
@@ -63,7 +63,7 @@ const findTok = (room, tok) => everyone(room).find(p => p.token === tok);
 const findId = (room, id) => everyone(room).find(p => p.id === id);
 function addPlayer(socket, room, name, token, spec, av, bio, stats) {
   const used = new Set(everyone(room).map(p => p.av));
-  const p = { id: socket.id, name, token, bio: cleanBio(bio), stats: cleanStats(stats), connected: true, av: (AV.includes(av) && !used.has(av)) ? av : (AV.find(a => !used.has(a)) || AV[0]) };
+  const p = { id: socket.id, name, token, bio: cleanBio(bio), stats: cleanStats(stats), owner: OWNER_TOKENS.has(token), connected: true, av: (AV.includes(av) && !used.has(av)) ? av : (AV.find(a => !used.has(a)) || AV[0]) };
   if (spec) { p.spec = true; (room.spec = room.spec || []).push(p); } else room.players.push(p);
   socket.join(room.code); socket.data.code = room.code;
   if (room.phase === 'lobby') sendLobby(room);
@@ -90,7 +90,7 @@ function lev1(a, b) {
   if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
   return a.length > b.length ? a.slice(i + 1) === b.slice(i) : b.slice(i + 1) === a.slice(i);
 }
-const board = (room, all) => { const g = room.g; return room.players.filter(p => all || p.connected).map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', stats: p.stats, pts: g.scores[p.id] || 0, ok: g.guessed.has(p.id) || p.id === g.drawer, off: !p.connected })).sort((a, b) => b.pts - a.pts); };
+const board = (room, all) => { const g = room.g; return room.players.filter(p => all || p.connected).map(p => ({ id: p.id, name: p.name, av: p.av, bio: p.bio || '', stats: p.stats, owner: !!p.owner, pts: g.scores[p.id] || 0, ok: g.guessed.has(p.id) || p.id === g.drawer, off: !p.connected })).sort((a, b) => b.pts - a.pts); };
 const clearG = g => { clearTimeout(g.timer); g.timers.forEach(clearTimeout); g.timers = []; };
 
 function startGuess(room, target) {
@@ -247,6 +247,19 @@ function leaveNow(socket) {
   if (p) { clearTimeout(p.grace); p.connected = false; finalize(room, p); }
 }
 
+// راعي اللعبة: يتعرّف عليه السيرفر لما يسجّل دخول المطوّر بالرمز السري، وتنحط له شارة في كل الغرف
+const OWNER_TOKENS = new Set();
+function refreshOwner(tok, val) {
+  rooms.forEach(r => {
+    let ch = false;
+    everyone(r).forEach(p => { if (p.token === tok && !!p.owner !== val) { p.owner = val; ch = true; } });
+    if (!ch) return;
+    if (r.phase === 'lobby') sendLobby(r); else if (r.phase === 'guess' && r.g) io.to(r.code).emit('gboard', board(r));
+  });
+}
+const markOwner = tok => { OWNER_TOKENS.add(tok); refreshOwner(tok, true); };
+const unmarkOwner = tok => { OWNER_TOKENS.delete(tok); refreshOwner(tok, false); };
+
 function kickSocket(id, why) {
   const t = io.sockets.sockets.get(id);
   if (!t) return;
@@ -274,7 +287,7 @@ io.on('connection', socket => {
     const tok = sanitizeTok(pid), nm0 = clean(name), nkey = x => String(x).trim().toLowerCase();
     // نفس اللاعب يرجع لمكانه: بنفس الهوية، أو بنفس الاسم لو مكانه القديم منقطع (نقاطه تنحفظ)
     const known = findTok(room, tok) || everyone(room).find(p => !p.connected && nkey(p.name) === nkey(nm0));
-    if (known) { known.token = tok; if (typeof bio === 'string') known.bio = cleanBio(bio); if (stats) known.stats = cleanStats(stats); return rejoin(socket, room, known, cb); }
+    if (known) { known.token = tok; known.owner = OWNER_TOKENS.has(tok); if (typeof bio === 'string') known.bio = cleanBio(bio); if (stats) known.stats = cleanStats(stats); return rejoin(socket, room, known, cb); }
     if (everyone(room).filter(p => p.connected).length >= 12) return cb({ ok: false, error: 'الغرفة ممتلئة' });
     let nm = nm0, i = 2;
     while (everyone(room).some(p => nkey(p.name) === nkey(nm))) nm = `${nm0} ${i++}`;
@@ -466,17 +479,24 @@ io.on('connection', socket => {
   socket.on('disconnect', () => markDown(socket));
 
   // ---- أوامر المطوّر (كلها تتأكد إن الجلسة مسجّلة دخول كمطوّر) ----
-  socket.on('admin:login', (code, cb) => {
+  socket.on('admin:login', (arg, cb) => {
     if (typeof cb !== 'function') return;
+    const code = typeof arg === 'string' ? arg : arg && arg.code;
     if (ADMIN_CODE.length < 8) return cb({ ok: false, error: 'اللوحة غير مفعّلة على السيرفر' });
     const ip = ipOf(socket), f = fails.get(ip) || { n: 0, until: 0 };
     if (f.until > Date.now()) return cb({ ok: false, error: 'محاولات كثيرة، انتظر 5 دقايق وجرّب' });
     if (typeof code === 'string' && okCode(code)) {
       fails.delete(ip); socket.data.admin = true; socket.join('admins');
+      if (arg && arg.pid) markOwner(sanitizeTok(arg.pid));
       cb({ ok: true }); return socket.emit('admin:snapshot', snapshot());
     }
     f.n++; if (f.n >= 5) { f.until = Date.now() + 5 * 60 * 1000; f.n = 0; }
     fails.set(ip, f); cb({ ok: false, error: 'الرمز غلط' });
+  });
+  socket.on('admin:logout', arg => {
+    if (!socket.data.admin) return;
+    socket.data.admin = false; socket.leave('admins');
+    if (arg && arg.pid) unmarkOwner(sanitizeTok(arg.pid));
   });
   socket.on('admin:refresh', () => { if (socket.data.admin) socket.emit('admin:snapshot', snapshot()); });
   socket.on('admin:kick', id => { if (socket.data.admin && typeof id === 'string') kickSocket(id, 'المطوّر أخرجك من الغرفة'); });
